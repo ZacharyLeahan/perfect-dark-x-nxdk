@@ -135,6 +135,30 @@ const char *fsFullPath(const char *relPath)
 #ifdef PLATFORM_XBOX
 static void xboxMakeDirs(const char *abs);
 
+// DVD-installed dashboard files may already be present and read-only on FATX.
+// Avoid overwriting identical art each time the title boots.
+static s32 xboxFilesMatch(const char *source, const char *destination)
+{
+	FILE *dst = fopen(destination, "rb");
+	if (!dst) return 0;
+	FILE *src = fopen(source, "rb");
+	s32 match = 0;
+	if (src) {
+		u8 a[512], b[512];
+		size_t n;
+		do {
+			n = fread(a, 1, sizeof(a), src);
+			if (fread(b, 1, sizeof(b), dst) != n || memcmp(a, b, n)) break;
+			if (n < sizeof(a)) {
+				match = feof(src) && feof(dst) && !ferror(src) && !ferror(dst);
+			}
+		} while (n == sizeof(a));
+		fclose(src);
+	}
+	fclose(dst);
+	return match;
+}
+
 static void xboxInstallDashboardMetadata(void)
 {
 	static const char *names[] = {
@@ -148,6 +172,7 @@ static void xboxInstallDashboardMetadata(void)
 		char destination[FS_MAXPATH + 1];
 		snprintf(source, sizeof(source), "D:\\%s", names[i]);
 		snprintf(destination, sizeof(destination), "%s\\%s", saveDir, names[i]);
+		if (xboxFilesMatch(source, destination)) continue;
 		if (!CopyFileA(source, destination, FALSE)) {
 			sysLogPrintf(LOG_ERROR, "dashboard metadata copy failed: %s -> %s error=%lu",
 					source, destination, (unsigned long)GetLastError());

@@ -5,8 +5,9 @@ Perfect Dark X is an Original Xbox port of the open-source
 which is based on the
 [Perfect Dark decompilation project](https://github.com/n64decomp/perfect_dark).
 It targets a stock 64 MiB Xbox through [nxdk](https://github.com/XboxDev/nxdk)
-and uses a native pbkit/NV2A renderer, Xbox controller input, and direct AC97
-audio output.
+and uses GTT’s native pbkit/NV2A renderer. This fork builds with either nxdk
+(SDL2 input and direct AC97 audio) or XODK (SDL3 input and APU audio).
+[Build both Xbox targets](docs/xbox-sdks.md)
 
 This repository contains source code and asset-processing tools. It does not
 contain a Perfect Dark ROM, XBLA game data, or generated replacement textures.
@@ -15,6 +16,20 @@ You must own the source games and supply your own assets when building.
 <p align="center">
   <img src="box%20art.png" alt="Perfect Dark X box art" width="100%">
 </p>
+
+## Optional modern controls
+
+The Xbox build starts with GTT’s controls. To enable this fork’s controller mod,
+copy [modern-controls.on](mods/modern-controls.on) into a folder named `mods`
+beside `default.xbe`, then restart the game. Remove the file and restart to
+restore the original layout. Both profiles use the same executable and saves.
+
+The mod adds radial stick input, movement while aiming, left-stick-click sprint
+and right-stick-click quick melee. Y interacts, A cycles weapons, X reloads and
+B toggles crouch. A and B still confirm and cancel in menus. For GoldenEye-style
+hold-to-sprint, also copy [hold-sprint.on](mods/hold-sprint.on) into that folder.
+Releasing the stick then ends the sprint immediately.
+[Side-by-side gameplay comparisons](docs/fork-differences.md)
 
 ## Screenshots
 

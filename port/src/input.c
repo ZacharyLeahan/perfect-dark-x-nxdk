@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdlib.h>
 #include <ctype.h>
 #include <stdio.h>
 #ifdef PLATFORM_XBOX
@@ -40,6 +41,37 @@ void serialPuts(const char *s);
 static SDL_GameController *pads[INPUT_MAX_CONTROLLERS];
 
 #ifdef PLATFORM_XBOX
+#include "xbox_controller_feel.h"
+
+static s32 modernControls;
+static s32 holdSprint;
+
+s32 inputXboxHoldSprint(void)
+{
+	return holdSprint;
+}
+
+s32 inputXboxModernControls(void)
+{
+	return modernControls;
+}
+
+s32 inputXboxStickClicks(s32 idx)
+{
+	if (idx < 0 || idx >= INPUT_MAX_CONTROLLERS || !pads[idx]) return 0;
+	return (SDL_GameControllerGetButton(pads[idx], SDL_CONTROLLER_BUTTON_LEFTSTICK) ? 1 : 0)
+		| (SDL_GameControllerGetButton(pads[idx], SDL_CONTROLLER_BUTTON_RIGHTSTICK) ? 2 : 0);
+}
+
+/* Read full-resolution look separately from the N64 compatibility pad. */
+s32 inputXboxReadLook(s32 idx, f32 *x, f32 *y)
+{
+	if (idx < 0 || idx >= INPUT_MAX_CONTROLLERS || !pads[idx]) return 0;
+	*x = SDL_GameControllerGetAxis(pads[idx], SDL_CONTROLLER_AXIS_RIGHTX);
+	*y = SDL_GameControllerGetAxis(pads[idx], SDL_CONTROLLER_AXIS_RIGHTY);
+	return 1;
+}
+
 /*
  * The retail XBLA executable conditions every thumb axis in the same way:
  * an axial +/-10000 deadzone followed by a linear conversion back to the N64
@@ -135,14 +167,19 @@ static inline u32 inputXboxIgrMask(const s32 idx, s32 *leftTrigger, s32 *rightTr
 		return 0;
 	}
 
-	*leftTrigger = SDL_JoystickGetAxis(joy, 2);
+#ifdef XODK
+	const int ltAxis = 4, backButton = 4, blackButton = 10;
+#else
+	const int ltAxis = 2, backButton = 6, blackButton = 5;
+#endif
+	*leftTrigger = SDL_JoystickGetAxis(joy, ltAxis);
 	*rightTrigger = SDL_JoystickGetAxis(joy, 5);
 
 	u32 mask = 0;
 	if (*leftTrigger > TRIG_THRESHOLD) mask |= XBOX_IGR_LT;
 	if (*rightTrigger > TRIG_THRESHOLD) mask |= XBOX_IGR_RT;
-	if (SDL_JoystickGetButton(joy, 6)) mask |= XBOX_IGR_BACK;
-	if (SDL_JoystickGetButton(joy, 5)) mask |= XBOX_IGR_BLACK;
+	if (SDL_JoystickGetButton(joy, backButton)) mask |= XBOX_IGR_BACK;
+	if (SDL_JoystickGetButton(joy, blackButton)) mask |= XBOX_IGR_BLACK;
 	return mask;
 }
 
@@ -578,7 +615,19 @@ void inputSetDefaultKeyBinds(s32 cidx, s32 n64mode)
 	}
 
 	for (u32 i = 0; i < numjoybinds; ++i) {
-		inputKeyBind(cidx, joybinds[i][0], -1, VK_JOY_BEGIN + cidx * INPUT_MAX_CONTROLLER_BUTTONS + joybinds[i][1]);
+		u32 action = joybinds[i][0];
+		u32 button = joybinds[i][1];
+#ifdef PLATFORM_XBOX
+		if (modernControls && !n64mode) {
+			switch (action) {
+			case CK_A: button = SDL_CONTROLLER_BUTTON_Y; break;
+			case CK_Y: button = SDL_CONTROLLER_BUTTON_A; break;
+			case CK_DPAD_L: action = CK_2000; break; // B toggles crouch
+			case CK_8000: continue; // left stick click belongs to sprint
+			}
+		}
+#endif
+		inputKeyBind(cidx, action, -1, VK_JOY_BEGIN + cidx * INPUT_MAX_CONTROLLER_BUTTONS + button);
 	}
 }
 
@@ -661,18 +710,6 @@ static inline void inputCloseController(const s32 cidx)
 		connectedMask &= ~(1 << cidx);
 	}
 #endif
-}
-
-static inline s32 inputControllerGetIndex(SDL_GameController *ctrl)
-{
-	if (ctrl) {
-		for (s32 i = 0; i < INPUT_MAX_CONTROLLERS; ++i) {
-			if (pads[i] == ctrl) {
-				return i;
-			}
-		}
-	}
-	return -1;
 }
 
 static inline s32 inputControllerGetIndexByDeviceIndex(const s32 jidx)
@@ -767,24 +804,44 @@ static inline void inputInitAllControllers(void)
 
 }
 
-static int inputEventFilter(void *data, SDL_Event *event)
+#ifdef XODK
+#define INPUT_PAD_ID(event) ((event)->gdevice.which)
+#define INPUT_EVENT_RESULT _Bool
+#define INPUT_GAMEPAD_BUTTON(event) ((event)->gbutton.button)
+#define INPUT_GAMEPAD_AXIS(event) ((event)->gaxis)
+#define INPUT_SCANCODE(event) ((event)->key.scancode)
+#else
+#define INPUT_PAD_ID(event) ((event)->cdevice.which)
+#define INPUT_EVENT_RESULT int
+#define INPUT_GAMEPAD_BUTTON(event) ((event)->cbutton.button)
+#define INPUT_GAMEPAD_AXIS(event) ((event)->caxis)
+#define INPUT_SCANCODE(event) ((event)->key.keysym.scancode)
+#endif
+
+static INPUT_EVENT_RESULT inputEventFilter(void *data, SDL_Event *event)
 {
 	switch (event->type) {
-		case SDL_CONTROLLERDEVICEADDED:
+		case SDL_CONTROLLERDEVICEADDED: {
+#ifdef XODK
+			numJoysticks = SDL_NumJoysticks();
+			s32 device = inputDeviceIndexFromId(event->gdevice.which);
+			if (device < 0 || inputControllerGetIndexById(event->gdevice.which) >= 0) break;
+#else
+			s32 device = event->cdevice.which;
+#endif
 			for (s32 i = firstController; i < INPUT_MAX_CONTROLLERS; ++i) {
 				if (!pads[i]) {
-					pads[i] = SDL_GameControllerOpen(event->cdevice.which);
+					pads[i] = SDL_GameControllerOpen(device);
 					if (pads[i]) {
-						inputInitController(i, event->cdevice.which);
+						inputInitController(i, device);
 					}
 					break;
 				}
 			}
 			break;
-
+		}
 		case SDL_CONTROLLERDEVICEREMOVED: {
-			SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
-			const s32 idx = inputControllerGetIndex(ctrl);
+			const s32 idx = inputControllerGetIndexById(INPUT_PAD_ID(event));
 			if (idx >= 0) {
 				inputCloseController(idx);
 				padsCfg[idx].deviceIndex = -1;
@@ -812,15 +869,14 @@ static int inputEventFilter(void *data, SDL_Event *event)
 
 		case SDL_KEYDOWN:
 			if (!lastKey) {
-				lastKey = VK_KEYBOARD_BEGIN + event->key.keysym.scancode;
+				lastKey = VK_KEYBOARD_BEGIN + INPUT_SCANCODE(event);
 			}
 			break;
 
 		case SDL_CONTROLLERBUTTONDOWN:
 			if (!lastKey) {
-				lastKey = VK_JOY1_BEGIN + event->cbutton.button;
-				SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
-				const s32 idx = inputControllerGetIndex(ctrl);
+				lastKey = VK_JOY1_BEGIN + INPUT_GAMEPAD_BUTTON(event);
+				const s32 idx = inputControllerGetIndexById(INPUT_PAD_ID(event));
 				if (idx >= 0) {
 					lastKey += idx * INPUT_MAX_CONTROLLER_BUTTONS;
 				}
@@ -829,10 +885,9 @@ static int inputEventFilter(void *data, SDL_Event *event)
 
 		case SDL_CONTROLLERAXISMOTION:
 			if (!lastKey) {
-				if (event->caxis.axis >= SDL_CONTROLLER_AXIS_TRIGGERLEFT && event->caxis.value > TRIG_THRESHOLD) {
-					lastKey = VK_JOY1_LTRIG + (event->caxis.axis - SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-					SDL_GameController *ctrl = SDL_GameControllerFromInstanceID(event->cdevice.which);
-					const s32 idx = inputControllerGetIndex(ctrl);
+				if (INPUT_GAMEPAD_AXIS(event).axis >= SDL_CONTROLLER_AXIS_TRIGGERLEFT && INPUT_GAMEPAD_AXIS(event).value > TRIG_THRESHOLD) {
+					lastKey = VK_JOY1_LTRIG + (INPUT_GAMEPAD_AXIS(event).axis - SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+					const s32 idx = inputControllerGetIndexById(INPUT_PAD_ID(event));
 					if (idx >= 0) {
 						lastKey += idx * INPUT_MAX_CONTROLLER_BUTTONS;
 					}
@@ -978,6 +1033,10 @@ static inline void inputLoadBinds(void)
 
 s32 inputInit(void)
 {
+#ifdef PLATFORM_XBOX
+	modernControls = fsFileSize("$E/mods/modern-controls.on") >= 0;
+	holdSprint = modernControls && fsFileSize("$E/mods/hold-sprint.on") >= 0;
+#endif
 	// Set SDL hints before initializing the controller subsystem.
 	if (useHIDAPI) {
 #if SDL_VERSION_ATLEAST(2, 0, 12)
@@ -1058,7 +1117,10 @@ s32 inputInit(void)
 	inputLoadBinds();
 
 #ifdef PLATFORM_XBOX
-	if (inputXboxStickCurveSelfTest()) {
+	if (modernControls) {
+		serialPuts(holdSprint ? "PDX_CONTROLS profile=modern sprint=hold\n"
+		                     : "PDX_CONTROLS profile=modern sprint=toggle\n");
+	} else if (inputXboxStickCurveSelfTest()) {
 		serialPuts("PDX_STICKCURVE PASS profile=XBLA axial_deadzone=10000 scale_bits=3B6648C1 range=-80..80\n");
 	} else {
 		serialPuts("PDX_STICKCURVE FAIL profile=XBLA\n");
@@ -1211,10 +1273,20 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 	s32 rightY = SDL_GameControllerGetAxis(pads[idx], cfg->axisMap[1][1]);
 
 #ifdef PLATFORM_XBOX
-	leftX = inputXboxAxisToN64(leftX);
-	leftY = inputXboxAxisToN64(leftY);
-	rightX = inputXboxAxisToN64(rightX);
-	rightY = inputXboxAxisToN64(rightY);
+	if (modernControls) {
+		f32 lx, ly, rx, ry;
+		xboxStickRadial(leftX, leftY, &lx, &ly);
+		xboxStickRadial(rightX, rightY, &rx, &ry);
+		leftX = (s32)(lx * 80.f);
+		leftY = (s32)(ly * 80.f);
+		rightX = (s32)(rx * 80.f);
+		rightY = (s32)(ry * 80.f);
+	} else {
+		leftX = inputXboxAxisToN64(leftX);
+		leftY = inputXboxAxisToN64(leftY);
+		rightX = inputXboxAxisToN64(rightX);
+		rightY = inputXboxAxisToN64(rightY);
+	}
 #else
 	leftX = inputAxisScale(leftX, cfg->deadzone[cfg->axisMap[0][0]], cfg->sens[cfg->axisMap[0][0]]);
 	leftY = inputAxisScale(leftY, cfg->deadzone[cfg->axisMap[0][1]], cfg->sens[cfg->axisMap[0][1]]);
@@ -1261,7 +1333,7 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 			npad->rstick_x = rightX;
 		#else
 			npad->rstick_x = rightX / 0x100;
-		#endif
+#endif
 		}
 	#ifdef PLATFORM_XBOX
 		s32 rStickY = -rightY;
@@ -1308,7 +1380,11 @@ s32 inputReadController(s32 idx, OSContPad *npad)
 
 static inline void inputUpdateMouse(void)
 {
-	s32 mx, my;
+#ifdef XODK
+	float mx, my, mdx = 0, mdy = 0;
+#else
+	s32 mx, my, mdx = 0, mdy = 0;
+#endif
 	mouseButtons = SDL_GetMouseState(&mx, &my);
 
 	if (mouseWheel > 0) {
@@ -1319,8 +1395,7 @@ static inline void inputUpdateMouse(void)
 
 	mouseWheel = 0;
 
-	s32 mdx = 0;
-	s32 mdy = 0;
+
 	SDL_GetRelativeMouseState(&mdx, &mdy);
 	if (mouseLocked) {
 		mouseDX = mdx;
@@ -1738,7 +1813,11 @@ const u32 *inputKeyGetBinds(s32 idx, u32 ck)
 s32 inputKeyPressed(u32 vk)
 {
 	if (vk >= VK_KEYBOARD_BEGIN && vk < VK_MOUSE_BEGIN) {
+	#ifdef XODK
+		const _Bool *state = SDL_GetKeyboardState(NULL);
+#else
 		const u8 *state = SDL_GetKeyboardState(NULL);
+#endif
 		return state[vk - VK_KEYBOARD_BEGIN];
 	}
 
@@ -1875,7 +1954,11 @@ s32 inputAutoLockMouse(s32 wantlock)
 void inputMouseShowCursor(s32 show)
 {
 	mouseShowCursor = !!show;
+#ifdef XODK
+	if (mouseShowCursor) SDL_ShowCursor(); else SDL_HideCursor();
+#else
 	SDL_ShowCursor(mouseShowCursor);
+#endif
 	if (show) {
 		mouseCursorTime = sysGetMicroseconds() + CURSOR_HIDE_TIME;
 	}
@@ -1975,7 +2058,11 @@ void inputStartTextInput(void)
 	lastChar = 0;
 	lastKey = 0;
 	textInput = 1;
+#ifdef XODK
+	SDL_StartTextInput(SDL_GetKeyboardFocus());
+#else
 	SDL_StartTextInput();
+#endif
 }
 
 void inputClearLastTextChar(void)
@@ -2062,7 +2149,11 @@ const char *inputGetClipboard(void)
 
 void inputStopTextInput(void)
 {
+#ifdef XODK
+	SDL_StopTextInput(SDL_GetKeyboardFocus());
+#else
 	SDL_StopTextInput();
+#endif
 	textInput = 0;
 }
 

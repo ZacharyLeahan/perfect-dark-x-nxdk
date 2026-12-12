@@ -280,4 +280,9 @@ const char *inputGetClipboard(void);
 // returns keymod values
 u32 inputGetKeyModState(void);
 
+#ifdef PLATFORM_XBOX
+s32 inputXboxModernControls(void);
+s32 inputXboxReadLook(s32 idx, f32 *x, f32 *y);
+#endif
+
 #endif

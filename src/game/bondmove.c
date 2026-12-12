@@ -42,6 +42,14 @@
 #include <math.h>
 #include "input.h"
 #include "video.h"
+#ifdef PLATFORM_XBOX
+#include "xbox_controller_feel.h"
+#include "xbox_combat.h"
+static struct xboxlookstate xboxLookStates[4];
+static struct player *xboxLookOwners[4];
+static s32 xboxLookFrames[4];
+static s32 xboxLookStages[4];
+#endif
 
 static void bgunProcessQuickDetonate(struct movedata *data, u32 c1buttons, u32 c1buttonsthisframe, u32 buttons1, u32 buttons2) {
 	if ((((c1buttons & (buttons1)) && (c1buttonsthisframe & (buttons2)))
@@ -747,6 +755,11 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 	const f32 mlookscale = g_Vars.lvupdate240 ? (4.f / (f32)g_Vars.lvupdate240) : 4.f;
 	const bool allowmlook = (g_Vars.currentplayernum == 0) && (allowc1x || allowc1y);
 	bool allowmcross = false;
+#endif
+
+#ifdef PLATFORM_XBOX
+	bool modernlook = false;
+	f32 modernyaw = 0.f, modernpitch = 0.f;
 #endif
 
 	controlmode = optionsGetControlMode(g_Vars.currentplayerstats->mpindex);
@@ -1870,6 +1883,25 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 		movedata.speedvertaup = savedverta;
 	}
 
+#ifdef PLATFORM_XBOX
+	const bool modernControls = inputXboxModernControls();
+	bool combatallowed = controlmode == CONTROLMODE_PC && !g_Vars.currentplayer->isdead
+		&& g_Vars.tickmode == TICKMODE_NORMAL && !lvIsPaused()
+		&& g_Vars.currentplayer->pausemode == PAUSEMODE_UNPAUSED && !g_MainIsEndscreen
+		&& g_Vars.currentplayer->activemenumode == AMMODE_CLOSED
+		&& g_Vars.currentplayer->bondmovemode == MOVEMODE_WALK
+		&& !(g_Vars.currentplayer->devicesactive & DEVICE_EYESPY)
+		&& g_Vars.currentplayer->visionmode <= 1 && !g_Vars.currentplayer->gunctrl.passivemode && allowc1buttons;
+	if (modernControls) {
+		movedata.triggeron = xboxCombatInput(contpad1, combatallowed, movedata.triggeron);
+		if (xboxCombatBusy()) {
+			movedata.aiming = false;
+			g_Vars.currentplayer->insightaimmode = false;
+			movedata.weaponbackoffset = movedata.weaponforwardoffset = 0;
+			movedata.btapcount = movedata.alt1tapcount = 0;
+		}
+	}
+#endif
 	bgunTickGameplay(movedata.triggeron);
 
 	if (g_Vars.bondvisible && (bgunIsFiring(HAND_RIGHT) || bgunIsFiring(HAND_LEFT))) {
@@ -1950,7 +1982,71 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 		playerUpdateZoom();
 	}
 
+#ifdef PLATFORM_XBOX
+	/* Use the native movement/rotation path, supplying continuous angular rates
+		* instead of quantizing look through an N64 pad and its second deadzone. */
+	{
+		f32 rawx = 0.f, rawy = 0.f;
+		s32 slot = g_Vars.currentplayernum;
+		modernlook = modernControls && slot >= 0 && slot < 4 && controlmode == CONTROLMODE_PC
+			&& g_Vars.tickmode == TICKMODE_NORMAL && !g_Vars.currentplayer->isdead
+			&& !lvIsPaused() && g_Vars.currentplayer->pausemode == PAUSEMODE_UNPAUSED
+			&& !g_MainIsEndscreen && g_Vars.currentplayer->activemenumode == AMMODE_CLOSED
+			&& !(g_Vars.currentplayer->devicesactive & DEVICE_EYESPY)
+			&& g_Vars.currentplayer->visionmode <= 1
+			&& g_Vars.currentplayer->bondmovemode == MOVEMODE_WALK
+			&& (allowc1x || allowc1y) && g_Vars.lvupdate60freal > 0.f
+			&& contpad1 >= 0 && contpad1 < 4
+			&& inputControllerGetSticksSwapped(contpad1)
+			&& inputControllerGetDualAnalog(contpad1)
+			&& inputXboxReadLook(contpad1, &rawx, &rawy);
+		if (modernlook) {
+			if (xboxLookOwners[slot] != g_Vars.currentplayer
+					|| xboxLookStages[slot] != g_Vars.stagenum
+					|| g_Vars.lvframenum < xboxLookFrames[slot]) {
+				xboxLookStates[slot].boost = 0.f;
+				xboxLookStates[slot].direction = 0;
+			}
+			xboxLookOwners[slot] = g_Vars.currentplayer;
+			xboxLookStages[slot] = g_Vars.stagenum;
+			xboxLookFrames[slot] = g_Vars.lvframenum;
+			f32 dt = g_Vars.lvupdate60freal / 60.f;
+			xboxLookResponse(&xboxLookStates[slot], allowc1x ? rawx : 0,
+				allowc1y ? rawy : 0, viGetFovY(), dt,
+				g_Vars.currentplayer->insightaimmode, &modernyaw, &modernpitch);
+			if (!movedata.invertpitch) modernpitch = -modernpitch;
+			/* Despite its name, canlookahead also enables native analog walking.
+				* disablelookahead independently prevents camera recentering. */
+			movedata.canlookahead = c2sticky != 0;
+			movedata.unk14 = c2stickx != 0;
+			movedata.disablelookahead = true;
+			g_Vars.currentplayer->docentreupdown = false;
+			g_Vars.currentplayer->movecentrerelease = false;
+			g_Vars.currentplayer->prevupdown = true;
+			movedata.canmanualaim = false;
+			movedata.canswivelgun = true;
+			movedata.c1stickxraw = movedata.c1stickyraw = 0;
+			if (g_Vars.currentplayer->insightaimmode) {
+				movedata.analogstrafe = c2stickx * .7875f;
+				movedata.analogwalk = c2sticky * .7875f;
+			}
+		} else if (slot >= 0 && slot < 4) {
+			xboxLookStates[slot].boost = 0.f;
+			xboxLookStates[slot].direction = 0;
+		}
+	}
+#endif
+
+#ifdef PLATFORM_XBOX
+	if (modernlook) g_Vars.currentplayer->speedboost = 1.f;
+#endif
 	bmoveApplyMoveData(&movedata);
+#ifdef PLATFORM_XBOX
+	if (modernControls) {
+		xboxCombatMove(combatallowed && modernlook, movedata.aiming, movedata.triggeron, movedata.analogwalk);
+	}
+	if (!modernlook) {
+#endif
 
 	// Speed boost
 	// After 3 seconds of holding forward at max speed, apply boost multiplier.
@@ -1976,6 +2072,9 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 		}
 	}
 
+#ifdef PLATFORM_XBOX
+	}
+#endif
 	// Look ahead
 	if (g_Vars.currentplayer->pausemode == PAUSEMODE_UNPAUSED) {
 		lookahead = -4;
@@ -2100,6 +2199,9 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 				bmoveUpdateSpeedVerta(0);
 			}
 
+#ifdef PLATFORM_XBOX
+			if (modernlook) g_Vars.currentplayer->speedverta = modernpitch / 210.f;
+#endif
 			g_Vars.currentplayer->vv_verta += g_Vars.currentplayer->speedverta * g_Vars.lvupdate60freal * 3.5f;
 		}
 	}
@@ -2133,6 +2235,9 @@ void bmoveProcessInput(bool allowc1x, bool allowc1y, bool allowc1buttons, bool i
 		bmoveUpdateSpeedThetaControl(0);
 	}
 
+#ifdef PLATFORM_XBOX
+	if (modernlook) g_Vars.currentplayer->speedthetacontrol = modernyaw / 210.f;
+#endif
 	g_Vars.currentplayer->speedtheta = g_Vars.currentplayer->speedthetacontrol;
 	bmoveUpdateSpeedTheta();
 

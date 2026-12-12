@@ -5,7 +5,7 @@
 // libc++'s <cmath> needs it -- without the chain below this header shadows it
 // and <cmath> fails on ::float_t, ::fpclassify, ::acosf and friends. C on Xbox
 // keeps the original freestanding behaviour.
-#if !defined(PLATFORM_N64) && (!defined(PLATFORM_XBOX) || defined(__cplusplus))
+#if !defined(PLATFORM_N64) && (!defined(PLATFORM_XBOX) || defined(__cplusplus) || defined(XODK))
 #include_next <math.h>
 #undef M_PI
 #undef M_TAU
@@ -15,6 +15,11 @@
 // no system math.h is available; hosted targets get them from math.h above.
 float fabsf(float x);
 float roundf(float x);
+#if defined(PLATFORM_XBOX) && !defined(XODK) && !defined(__cplusplus)
+float fminf(float x, float y);
+float fmaxf(float x, float y);
+float tanf(float x);
+#endif
 
 // @bug?
 #define M_BADPI 3.141092641f

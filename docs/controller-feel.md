@@ -1,5 +1,10 @@
 # Xbox controller feel adaptation
 
+The measurements below describe the November hardware builds. On the restored
+fork, install the [optional modern controls mod](../README.md#optional-modern-controls)
+to select this profile. The same XBE can also run GTT’s original controls.
+
+
 Adapted from ZacharyLeahan/goldeneye-pc-port-the-finals revision
 4753a95d19afd11fa48f09903325a5669ca79f5b, specifically
 mods/the-finals/precision-aim.h and apply-controls.py. The reference is MIT

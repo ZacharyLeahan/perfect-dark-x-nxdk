@@ -1,8 +1,23 @@
 # Fork differences and Perfect Dark upstream alignment
 
+The restored fork includes GTT’s v1.1.3. The controller changes below are now
+a selectable native mod. A clean install uses GTT’s controller profile. The
+November GIFs and build hashes describe the original comparison runs.
+[Enable the mod](../README.md#optional-modern-controls)
+
 Assessment: 2026-11-18. The fork pursues modern shooter controls on original Xbox.
 Changing original behavior can serve that goal without making the original a bug.
 SDK work has a separate [nxdk candidate table](nxdk-upstream-candidates.md).
+
+## GoldenEye features reviewed for this fork
+
+| Priority | GoldenEye feature | Perfect Dark decision |
+| --- | --- | --- |
+| High | Selectable modern controls | Implemented as a native Xbox mod. Its marker is read at startup so the same executable can also play with GTT’s controls. |
+| High | Hold left stick to sprint | Available as a companion option to the modern mod. Releasing the stick ends sprint. Aiming, firing or opening a menu also cancels it. |
+| Already present | Precision aiming and quick melee | Restored the fork’s existing Perfect Dark implementation, including its weapon and ammunition handling. |
+| Defer | Equipment wheel | Perfect Dark already has an active menu for weapons and devices. A replacement would need to support both and their split-screen layouts. |
+| Defer | Mantling, slide and jump-pad gadgets | These change traversal and mission reachability. They would need map-specific testing before becoming a separate gameplay mod. |
 
 ## Comparison scope
 

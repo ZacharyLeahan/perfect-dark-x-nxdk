@@ -282,7 +282,11 @@ static void xbox_wm_init(const struct GfxWindowInitSettings *settings)
     dbgNotifyPbkitUp();
 
     // Initialise SDL (audio + gamepad only — no video via SDL)
+    #ifdef XODK
+    if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
+#else
     if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0) {
+#endif
         sysLogPrintf(LOG_ERROR, "SDL_Init error: %s", SDL_GetError());
     }
 

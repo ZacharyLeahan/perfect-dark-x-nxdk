@@ -151,7 +151,11 @@ static void cleanup(void)
     serialPuts("PD-X: " msg "\n"); \
 } while(0)
 
+#ifdef XODK
+int main(void)
+#else
 void __cdecl main(void)
+#endif
 {
     // Initialise a HAL framebuffer up front so debugPrint/BOOT_PRINT and any
     // early sysFatalError message are actually visible.  pbkit (videoInit)
@@ -206,9 +210,13 @@ void __cdecl main(void)
     dbgPhase(DBG_PHASE_INPUT_INIT, "inputInit OK - SDL gamepad ready");
 
     BOOT_PRINT("audioInit...");
-    audioInit();
-    BOOT_PRINT("audioInit OK");
-    dbgPhase(DBG_PHASE_AUDIO_INIT, "audioInit OK - SDL audio device open");
+    if (audioInit() == 0) {
+        BOOT_PRINT("audioInit OK");
+        dbgPhase(DBG_PHASE_AUDIO_INIT, "audioInit OK - playback ready");
+    } else {
+        BOOT_PRINT("audioInit failed");
+        dbgPhase(DBG_PHASE_AUDIO_INIT, "audioInit failed");
+    }
 
     // ── Phase 8: ROM load ─────────────────────────────────────────────────────
     BOOT_PRINT("romdataInit...");
@@ -280,6 +288,9 @@ void __cdecl main(void)
     mainProc();
 
     XReboot();
+#ifdef XODK
+    return 0;
+#endif
 }
 
 #undef BOOT_PRINT

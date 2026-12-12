@@ -21,6 +21,10 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(PD_XODK)
+  set(CMAKE_C_EXTENSIONS ON)
+  set(CMAKE_CXX_EXTENSIONS ON)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # On first build set the build type to RelWithDebInfo if it's not already set
@@ -294,7 +298,10 @@ include_directories(SYSTEM "${SDL2_INCLUDE_DIR}")
 list(APPEND LIBS "${SDL2_LIBRARY}")
 
 # ZLib
-if(XBOX)
+if(PD_XODK)
+  # libxodk supplies zlib.
+  set(ZLIB_LIBRARY "")
+elseif(XBOX)
   # NXDK ships zlib as lib/libzlib.lib; headers live in lib/zlib/
   set(ZLIB_LIBRARY "${NXDK_DIR}/lib/libzlib.lib")
   # zlib.h lives one level deeper: $NXDK_DIR/lib/zlib/zlib/zlib.h
@@ -362,6 +369,9 @@ list(FILTER SRC_PORT     EXCLUDE REGEX ".*/port/src/xbox/.*")
 list(FILTER SRC_PORT_CXX EXCLUDE REGEX ".*/port/src/xbox/.*")
 
 if(XBOX)
+  if(PD_XODK)
+    list(FILTER SRC_PORT EXCLUDE REGEX ".*/port/src/audio[.]c$")
+  endif()
   # On Xbox we use our own system/crash layer and NV2A/Xbox-WM backends.
   # Exclude the SDL2 window manager, OpenGL renderer, GLAD loader, and the
   # POSIX/Win32 system+crash files that assume a desktop OS.
@@ -486,11 +496,20 @@ if(XBOX)
     # is controlled by nxdk-link's -stack:65536 flag instead.
     # Use $<TARGET_FILE:pd> (CMake generator expression) for the exact PE path —
     # CMAKE_EXECUTABLE_SUFFIX may or may not append .exe depending on the system.
+    set(xbe_input "$<TARGET_FILE:pd>")
+    if(PD_XODK)
+      set(xbe_input "${CMAKE_BINARY_DIR}/pd-stripped.exe")
+      add_custom_command(TARGET pd POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}" "${XODK_DIR}/bin/check_kernel_imports.py" "${XODK_READOBJ}" "$<TARGET_FILE:pd>"
+        COMMAND "${Python3_EXECUTABLE}" "${XODK_DIR}/bin/compact_unwind_tables.py" "$<TARGET_FILE:pd>"
+        COMMAND "${XODK_OBJCOPY}" --strip-debug "$<TARGET_FILE:pd>" "${xbe_input}"
+        VERBATIM)
+    endif()
     add_custom_command(TARGET pd POST_BUILD
       COMMAND ${CXBE_EXECUTABLE}
         -OUT:${CMAKE_BINARY_DIR}/default.xbe
         -TITLE:"Perfect Dark"
-        $<TARGET_FILE:pd>
+        "${xbe_input}"
       COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_SOURCE_DIR}/scripts/patch-xbe-metadata.py
         --xbe ${CMAKE_BINARY_DIR}/default.xbe
